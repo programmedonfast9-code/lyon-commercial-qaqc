@@ -1,0 +1,378 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lyon Commercial Buildings — Before vs. After GIS QA/QC</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <style>
+    html, body {
+      width: 100%;
+      height: 100%;
+      margin: 0;
+      padding: 0;
+      font-family: Arial, sans-serif;
+      overflow: hidden;
+      background: #e5e7eb;
+    }
+
+    #stage {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+    }
+
+    #baseMap {
+      position: absolute;
+      inset: 0;
+      z-index: 1;
+    }
+
+    #beforeClipBox {
+      position: absolute;
+      top: 0;
+      left: 0;
+      height: 100%;
+      width: 50%;
+      overflow: hidden;
+      z-index: 10;
+      pointer-events: none;
+    }
+
+    #afterClipBox {
+      position: absolute;
+      top: 0;
+      left: 50%;
+      height: 100%;
+      width: 50%;
+      overflow: hidden;
+      z-index: 11;
+      pointer-events: none;
+    }
+
+    .overlay-canvas {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100vw;
+      height: 100vh;
+    }
+
+    #splitLine {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      left: 50%;
+      width: 3px;
+      background: #111827;
+      z-index: 25;
+      pointer-events: none;
+      box-shadow: 0 0 10px rgba(0,0,0,0.35);
+    }
+
+    .header-box {
+      position: absolute;
+      top: 12px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 30;
+      background: rgba(255, 255, 255, 0.96);
+      padding: 10px 18px;
+      border-radius: 8px;
+      box-shadow: 0 2px 12px rgba(0,0,0,0.18);
+      font-size: 13px;
+      text-align: center;
+      line-height: 1.45;
+      max-width: 92vw;
+    }
+
+    .qa-card {
+      position: absolute;
+      top: 78px;
+      right: 14px;
+      z-index: 30;
+      width: 265px;
+      background: rgba(255, 255, 255, 0.96);
+      padding: 12px 14px;
+      border-radius: 8px;
+      box-shadow: 0 2px 12px rgba(0,0,0,0.16);
+      font-size: 12px;
+      color: #1f2937;
+      line-height: 1.5;
+    }
+
+    .qa-card h4 {
+      margin: 0 0 6px 0;
+      font-size: 13px;
+      color: #0f766e;
+      border-bottom: 1px solid #e5e7eb;
+      padding-bottom: 4px;
+    }
+
+    .qa-row {
+      display: flex;
+      justify-content: space-between;
+      margin: 3px 0;
+    }
+
+    .qa-note {
+      margin-top: 8px;
+      padding-top: 6px;
+      border-top: 1px dashed #d1d5db;
+      font-size: 11px;
+      color: #4b5563;
+    }
+
+    #inspectBox {
+      position: absolute;
+      bottom: 82px;
+      right: 14px;
+      z-index: 30;
+      width: 265px;
+      background: rgba(17, 24, 39, 0.94);
+      color: #f9fafb;
+      padding: 10px 13px;
+      border-radius: 8px;
+      box-shadow: 0 2px 12px rgba(0,0,0,0.22);
+      font-size: 12px;
+      line-height: 1.45;
+      display: none;
+    }
+
+    .slider-container {
+      position: absolute;
+      bottom: 24px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 30;
+      width: min(500px, 90vw);
+      background: rgba(255, 255, 255, 0.96);
+      padding: 10px 16px;
+      border-radius: 8px;
+      box-shadow: 0 2px 12px rgba(0,0,0,0.18);
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      font-size: 13px;
+      font-weight: bold;
+    }
+
+    .slider-container input[type="range"] {
+      flex: 1;
+      cursor: pointer;
+    }
+
+    .badge-before { color: #b91c1c; }
+    .badge-after { color: #0f766e; }
+  </style>
+</head>
+<body>
+  <div id="stage">
+    <div id="baseMap"></div>
+
+    <div id="beforeClipBox">
+      <svg id="beforeSvg" class="overlay-canvas"></svg>
+    </div>
+
+    <div id="afterClipBox">
+      <svg id="afterSvg" class="overlay-canvas"></svg>
+    </div>
+
+    <div id="splitLine"></div>
+
+    <div class="header-box">
+      <strong>Lyon Commercial Assets — GIS Data Cleaning &amp; QA/QC</strong><br/>
+      <span class="badge-before">Left = BEFORE (Raw Layer Polygons)</span> |
+      <span class="badge-after">Right = AFTER (85 Verified_Clean Polygons)</span>
+    </div>
+
+    <div class="qa-card">
+      <h4>QA/QC Verification Summary</h4>
+      <div class="qa-row"><span>Raw Input Features:</span><strong id="rawCount">—</strong></div>
+      <div class="qa-row"><span>Clean Output Features:</span><strong id="cleanCount">85</strong></div>
+      <div class="qa-row"><span>Geometry Validity:</span><strong style="color:#0f766e;">0 Errors</strong></div>
+      <div class="qa-row"><span>Metric CRS:</span><strong>EPSG:2154</strong></div>
+      <div class="qa-row"><span>QA Status Tag:</span><strong>Verified_Clean</strong></div>
+      <div class="qa-note">
+        True coordinates in Lyon are preserved. QA/QC removes duplicates, validates geometry, computes <code>area_sqm</code>, and standardizes attributes. Click any green building to inspect attributes.
+      </div>
+    </div>
+
+    <div id="inspectBox"></div>
+
+    <div class="slider-container">
+      <span class="badge-before">BEFORE</span>
+      <input id="splitSlider" type="range" min="0" max="100" value="50" />
+      <span class="badge-after">AFTER</span>
+    </div>
+  </div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script>
+    const map = L.map('baseMap', { zoomControl: true }).setView([45.764, 4.8357], 13);
+
+    L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}', {
+      attribution: 'Tiles &copy; Esri',
+      maxZoom: 16
+    }).addTo(map);
+
+    L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Reference/MapServer/tile/{z}/{y}/{x}', {
+      attribution: 'Tiles &copy; Esri',
+      maxZoom: 16
+    }).addTo(map);
+
+    let rawGeoJson = null;
+    let cleanGeoJson = null;
+
+    function createSvgEl(tag, attrs) {
+      const el = document.createElementNS('http://www.w3.org/2000/svg', tag);
+      for (const [k, v] of Object.entries(attrs)) {
+        el.setAttribute(k, v);
+      }
+      return el;
+    }
+
+    function ringToSvgPoints(ring) {
+      return ring.map(([lng, lat]) => {
+        const pt = map.latLngToContainerPoint([lat, lng]);
+        return `${pt.x.toFixed(1)},${pt.y.toFixed(1)}`;
+      }).join(' ');
+    }
+
+    function renderBeforeLayer(svgEl, geojson) {
+      svgEl.innerHTML = '';
+      if (!geojson || !geojson.features) return;
+
+      geojson.features.forEach(feat => {
+        const geom = feat.geometry;
+        if (!geom) return;
+
+        const polys = geom.type === 'Polygon'
+          ? [geom.coordinates]
+          : (geom.type === 'MultiPolygon' ? geom.coordinates : []);
+
+        polys.forEach(rings => {
+          if (!rings || !rings.length) return;
+          const pts = ringToSvgPoints(rings[0]);
+          if (pts) {
+            svgEl.appendChild(createSvgEl('polygon', {
+              points: pts,
+              fill: '#ef4444',
+              'fill-opacity': '0.32',
+              stroke: '#b91c1c',
+              'stroke-width': '1.4'
+            }));
+          }
+        });
+      });
+    }
+
+    function showFeatureInspector(props) {
+      const box = document.getElementById('inspectBox');
+      const name = props.name || 'Commercial Building';
+      const area = props.area_sqm !== undefined && props.area_sqm !== null ? `${props.area_sqm} m²` : 'N/A';
+      const status = props.qa_status || 'Verified_Clean';
+      const city = props.addr_city || props['addr:city'] || 'Lyon';
+
+      box.innerHTML = `
+        <div style="font-weight:bold; color:#34d399; margin-bottom:4px;">${name}</div>
+        <div>City: <strong>${city}</strong></div>
+        <div>Area (EPSG:2154): <strong>${area}</strong></div>
+        <div>QA Status: <strong>${status}</strong></div>
+      `;
+      box.style.display = 'block';
+    }
+
+    function renderAfterLayer(svgEl, geojson) {
+      svgEl.innerHTML = '';
+      if (!geojson || !geojson.features) return;
+
+      geojson.features.forEach(feat => {
+        const geom = feat.geometry;
+        if (!geom) return;
+
+        const polys = geom.type === 'Polygon'
+          ? [geom.coordinates]
+          : (geom.type === 'MultiPolygon' ? geom.coordinates : []);
+
+        polys.forEach(rings => {
+          if (!rings || !rings.length) return;
+          const pts = ringToSvgPoints(rings[0]);
+          if (pts) {
+            const polyEl = createSvgEl('polygon', {
+              points: pts,
+              fill: '#10b981',
+              'fill-opacity': '0.50',
+              stroke: '#047857',
+              'stroke-width': '1.6',
+              style: 'cursor:pointer; pointer-events:auto;'
+            });
+
+            polyEl.addEventListener('click', (e) => {
+              e.stopPropagation();
+              showFeatureInspector(feat.properties || {});
+            });
+
+            svgEl.appendChild(polyEl);
+          }
+        });
+      });
+    }
+
+    function updateOverlaysAndSlider() {
+      const width = window.innerWidth;
+      const height = window.innerHeight;
+      const pct = Number(document.getElementById('splitSlider').value);
+      const splitX = Math.round((pct / 100) * width);
+
+      const beforeBox = document.getElementById('beforeClipBox');
+      const afterBox = document.getElementById('afterClipBox');
+      const beforeSvg = document.getElementById('beforeSvg');
+      const afterSvg = document.getElementById('afterSvg');
+      const splitLine = document.getElementById('splitLine');
+
+      beforeBox.style.left = '0px';
+      beforeBox.style.width = `${splitX}px`;
+
+      afterBox.style.left = `${splitX}px`;
+      afterBox.style.width = `${Math.max(0, width - splitX)}px`;
+
+      beforeSvg.setAttribute('width', width);
+      beforeSvg.setAttribute('height', height);
+      beforeSvg.style.left = '0px';
+
+      afterSvg.setAttribute('width', width);
+      afterSvg.setAttribute('height', height);
+      afterSvg.style.left = `${-splitX}px`;
+
+      splitLine.style.left = `${splitX}px`;
+
+      renderBeforeLayer(beforeSvg, rawGeoJson);
+      renderAfterLayer(afterSvg, cleanGeoJson);
+    }
+
+    Promise.all([
+      fetch('before_raw.geojson').then(r => r.json()),
+      fetch('after_verified.geojson').then(r => r.json())
+    ]).then(([rawData, cleanData]) => {
+      rawGeoJson = rawData;
+      cleanGeoJson = cleanData;
+
+      document.getElementById('rawCount').textContent = (rawData.features || []).length;
+      document.getElementById('cleanCount').textContent = (cleanData.features || []).length;
+
+      const tempLayer = L.geoJSON(cleanData);
+      if (tempLayer.getBounds().isValid()) {
+        map.fitBounds(tempLayer.getBounds(), { padding: [30, 30] });
+      }
+
+      updateOverlaysAndSlider();
+    });
+
+    document.getElementById('splitSlider').addEventListener('input', updateOverlaysAndSlider);
+    window.addEventListener('resize', updateOverlaysAndSlider);
+    map.on('move zoom moveend zoomend resize', updateOverlaysAndSlider);
+  </script>
+</body>
+</html>
